@@ -1,42 +1,75 @@
 #!/command/with-contenv bashio
 # shellcheck shell=bash
 # ==============================================================================
-# Home Assistant Community Add-on: chrony
+# Home Assistant Community App: chrony
 # Configures chrony
 # ==============================================================================
 readonly CHRONY_CONF='/etc/chrony/chrony.conf'
-declare ntp_pool
-declare pool_maxsources
-declare -a serverlist
+declare maxsources
+declare migrate=''
+declare options
+declare pool=''
+declare server
+declare -a servers=()
+declare -a sources=()
 
-# Check if configuration is valid.
-if bashio::config.is_empty 'ntp_server' \
-    && bashio::config.is_empty 'ntp_pool';
-then
+if bashio::config.has_value 'ntp_pool'; then
+    pool=$(bashio::config 'ntp_pool')
+fi
+
+if bashio::config.has_value 'ntp_server'; then
+    mapfile -t servers <<< "$(bashio::config 'ntp_server')"
+fi
+
+# The mode option used to select one of the two, and the other one could still
+# be filled in. Don't start using that one for those who still have a mode set.
+if bashio::config.equals 'mode' 'pool'; then
+    migrate='.ntp_server = [] | del(.mode)'
+    if [[ ${#servers[@]} -gt 0 ]]; then
+        bashio::log.warning \
+            "Removing the unused servers from 'ntp_server': ${servers[*]}"
+    fi
+    servers=()
+elif bashio::config.equals 'mode' 'server'; then
+    migrate='.ntp_pool = "" | del(.mode)'
+    if bashio::var.has_value "${pool}"; then
+        bashio::log.warning "Removing the unused pool from 'ntp_pool': ${pool}"
+    fi
+    pool=''
+fi
+
+# We require at least one source to get the time from
+if bashio::var.is_empty "${pool}" && [[ ${#servers[@]} -eq 0 ]]; then
     bashio::log.fatal
-    bashio::log.fatal 'Configuration of this add-on is incomplete.'
+    bashio::log.fatal 'Configuration of this app is incomplete.'
     bashio::log.fatal
-    bashio::log.fatal 'Both "ntp_pool" and "ntp_server" configurations'
-    bashio::log.fatal 'are empty in the add-on configuration.'
+    bashio::log.fatal 'There is nothing to get the time from. Please set the'
+    bashio::log.fatal '"ntp_pool" option, the "ntp_server" option, or both,'
+    bashio::log.fatal 'and remove the "mode" option if you still have that.'
     bashio::log.fatal
     bashio::exit.nok
 fi
 
-# Write the configuration file.
-
-ntp_pool=$(bashio::config "ntp_pool")
-if [[ -n "${ntp_pool}" ]]
-then
-    pool_maxsources=$(bashio::config "pool_maxsources")
-    bashio::log.debug "Adding pool ${ntp_pool}"
-    echo "pool ${ntp_pool} iburst maxsources ${pool_maxsources}" >> ${CHRONY_CONF}
-    serverlist+=("${ntp_pool}")
+if bashio::var.has_value "${migrate}"; then
+    bashio::log.warning "Removing the 'mode' option, as it is no longer needed:"
+    bashio::log.warning "'ntp_pool' and 'ntp_server' can be used together now."
+    options=$(bashio::jq "$(bashio::app.options)" "${migrate}")
+    bashio::app.options 'self' "${options}" \
+        || bashio::log.warning 'Failed to do that, trying again on the next start'
 fi
 
-for server in $(bashio::config "ntp_server"); do
+# Write configuration file
+if bashio::var.has_value "${pool}"; then
+    maxsources=$(bashio::config 'ntp_pool_maxsources' '4')
+    bashio::log.debug "Adding pool ${pool}"
+    echo "pool ${pool} iburst maxsources ${maxsources}" >> "${CHRONY_CONF}"
+    sources+=("${pool}")
+fi
+
+for server in "${servers[@]}"; do
     bashio::log.debug "Adding server ${server}"
-    echo "server ${server} iburst" >> ${CHRONY_CONF}
-    serverlist+=("${server}")
+    echo "server ${server} iburst" >> "${CHRONY_CONF}"
+    sources+=("${server}")
 done
 
-echo "initstepslew 10 ${serverlist[*]}" >> ${CHRONY_CONF}
+echo "initstepslew 10 ${sources[*]}" >> "${CHRONY_CONF}"

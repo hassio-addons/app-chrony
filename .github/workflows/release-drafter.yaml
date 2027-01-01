@@ -7,6 +7,10 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+  pull-requests: read
+
 jobs:
   workflows:
-    uses: hassio-addons/workflows/.github/workflows/release-drafter.yaml@main
+    uses: hassio-addons/workflows/.github/workflows/release-drafter.yaml@3911797ba8b1d5a7334a6aa56ef3d816122b5925 # v6.0.0
